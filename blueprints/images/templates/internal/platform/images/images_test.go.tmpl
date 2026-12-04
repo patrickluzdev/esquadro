@@ -5,7 +5,9 @@ package images
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
+	"hash/crc32"
 	"image"
 	"image/color"
 	"image/png"
@@ -123,6 +125,38 @@ func TestPictureContainsAndCovers(t *testing.T) {
 	}
 	if took := c.Picture(image.Rect(0, 0, 400, 400), src, Cover, 12); took != image.Rect(0, 0, 400, 400) {
 		t.Fatalf("covering %v", took)
+	}
+}
+
+// pngSaying is a small PNG whose header says it is w × h pixels: what a
+// picture that would open into gigabytes looks like before it is opened.
+func pngSaying(t *testing.T, w, h uint32) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	if err := png.Encode(&b, image.NewGray(image.Rect(0, 0, 4, 4))); err != nil {
+		t.Fatal(err)
+	}
+	data := b.Bytes()
+	// The IHDR chunk, after the signature: its length, "IHDR", width, height, …, and its CRC over the type and data.
+	binary.BigEndian.PutUint32(data[16:], w)
+	binary.BigEndian.PutUint32(data[20:], h)
+	binary.BigEndian.PutUint32(data[29:], crc32.ChecksumIEEE(data[12:29]))
+	return data
+}
+
+func TestDecodeOpensNoPictureTooLarge(t *testing.T) {
+	if _, err := Decode(pngSaying(t, 30_000, 30_000)); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("a picture of 900 million pixels: %v", err)
+	}
+	var b bytes.Buffer
+	if err := png.Encode(&b, image.NewGray(image.Rect(0, 0, 500, 300))); err != nil {
+		t.Fatal(err)
+	}
+	if img, err := Decode(b.Bytes()); err != nil || img.Bounds().Dx() != 500 {
+		t.Fatalf("a picture of its size: %v", err)
+	}
+	if _, err := Decode([]byte("<html>not found</html>")); err == nil || errors.Is(err, ErrTooLarge) {
+		t.Fatalf("a page read as a picture: %v", err)
 	}
 }
 
