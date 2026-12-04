@@ -192,8 +192,24 @@ func (c *Canvas) Picture(r image.Rectangle, img image.Image, fit Fit, radius flo
 	return took
 }
 
-// Decode reads a picture: PNG, JPEG, GIF (its first frame) or WebP.
+// MaxPixels is the largest picture Decode opens: a few megabytes of PNG can
+// say they are tens of thousands of pixels a side, gigabytes in memory once
+// opened, so the size in the picture's header is read first.
+const MaxPixels = 40_000_000
+
+// ErrTooLarge is a picture larger than Fetch reads or Decode opens.
+var ErrTooLarge = errors.New("images: the picture is too large")
+
+// Decode reads a picture: PNG, JPEG, GIF (its first frame) or WebP. One of
+// more than MaxPixels is not opened: it answers ErrTooLarge.
 func Decode(data []byte) (image.Image, error) {
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("images: %w", err)
+	}
+	if cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > MaxPixels {
+		return nil, fmt.Errorf("%w: %d × %d pixels", ErrTooLarge, cfg.Width, cfg.Height)
+	}
 	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return nil, fmt.Errorf("images: %w", err)
@@ -205,7 +221,8 @@ func Decode(data []byte) (image.Image, error) {
 const maxFetch = 10 << 20
 
 // Fetch reads the picture at an address (http or https), waiting at most
-// 10 seconds for it.
+// 10 seconds for it. One of more than 10 MB, or more than MaxPixels, is
+// not read: it answers ErrTooLarge.
 func Fetch(ctx context.Context, url string) (image.Image, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -229,7 +246,7 @@ func Fetch(ctx context.Context, url string) (image.Image, error) {
 		return nil, fmt.Errorf("images: %w", err)
 	}
 	if len(data) > maxFetch {
-		return nil, fmt.Errorf("images: %s is larger than %d bytes", req.URL.Redacted(), maxFetch)
+		return nil, fmt.Errorf("%w: %s is larger than %d bytes", ErrTooLarge, req.URL.Redacted(), maxFetch)
 	}
 	return Decode(data)
 }
