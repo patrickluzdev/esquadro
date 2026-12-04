@@ -1,6 +1,9 @@
 package telemetry
 
 import (
+	"bytes"
+	"context"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -36,5 +39,27 @@ func TestSetupSendsTraces(t *testing.T) {
 	stop()
 	if traces.Load() == 0 {
 		t.Fatal("no traces reached the endpoint")
+	}
+}
+
+// A debug line the app does not print goes nowhere: Grafana gets the same
+// lines as the app's output.
+func TestHandlerFollowsTheOutputLevel(t *testing.T) {
+	var out, sent bytes.Buffer
+	h := &handler{
+		out:  slog.NewTextHandler(&out, &slog.HandlerOptions{Level: slog.LevelInfo}),
+		otel: slog.NewTextHandler(&sent, &slog.HandlerOptions{Level: slog.LevelDebug}),
+	}
+	log := slog.New(h)
+	if h.Enabled(context.Background(), slog.LevelDebug) {
+		t.Error("debug is enabled although the output is at info")
+	}
+	log.Debug("noise")
+	log.Info("work")
+	if bytes.Contains(sent.Bytes(), []byte("noise")) || bytes.Contains(out.Bytes(), []byte("noise")) {
+		t.Errorf("the debug line went out:\nout: %s\nsent: %s", out.String(), sent.String())
+	}
+	if !bytes.Contains(sent.Bytes(), []byte("work")) || !bytes.Contains(out.Bytes(), []byte("work")) {
+		t.Errorf("the info line did not reach both:\nout: %s\nsent: %s", out.String(), sent.String())
 	}
 }
