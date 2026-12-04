@@ -88,8 +88,14 @@ func TestPlatformAlertsTheApps(t *testing.T) {
 			t.Errorf("alerts.yaml.j2 lacks %s", want)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(role, "templates", "dashboard.json.j2")); err != nil {
-		t.Error(err)
+	// The logs carry their level in severity_text, not in the line, and a
+	// request's line is only "request": the panel filters by the field and
+	// shows the method, path and status.
+	dashboard := read(t, filepath.Join(role, "templates", "dashboard.json.j2"))
+	for _, want := range []string{`severity_text=~"ERROR|WARN"`, "line_format", "{{.path}}", "http_client_request_duration_seconds", "system_cpu_time_seconds_total", "renameByRegex", "state-timeline", "suffix:/min"} {
+		if !strings.Contains(dashboard, want) {
+			t.Errorf("dashboard.json.j2 lacks %s", want)
+		}
 	}
 	tasks := read(t, filepath.Join(role, "tasks", "main.yml"))
 	if !strings.Contains(tasks, "ALERTS_TELEGRAM_TOKEN={{ alerts_telegram_token }}") || !strings.Contains(tasks, "src: dashboard.json.j2") {

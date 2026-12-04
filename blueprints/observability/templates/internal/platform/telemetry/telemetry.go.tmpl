@@ -138,7 +138,8 @@ func setup(ctx context.Context, cfg Config) (shutdown func(context.Context) erro
 
 // Handler is h that also sends each record to OpenTelemetry, and adds to
 // it the trace and span of its context, so that a log line leads to its
-// trace.
+// trace. h's level decides for both: what the app does not print (the
+// debug lines, unless asked) does not go to OpenTelemetry either.
 func Handler(h slog.Handler, service string) slog.Handler {
 	return &handler{out: h, otel: otelslog.NewHandler(service)}
 }
@@ -146,21 +147,22 @@ func Handler(h slog.Handler, service string) slog.Handler {
 type handler struct{ out, otel slog.Handler }
 
 func (h *handler) Enabled(ctx context.Context, level slog.Level) bool {
-	return h.out.Enabled(ctx, level) || h.otel.Enabled(ctx, level)
+	return h.out.Enabled(ctx, level)
 }
 
 func (h *handler) Handle(ctx context.Context, r slog.Record) error {
+	if !h.out.Enabled(ctx, r.Level) {
+		return nil
+	}
 	var errs []error
 	if h.otel.Enabled(ctx, r.Level) {
 		errs = append(errs, h.otel.Handle(ctx, r))
 	}
-	if h.out.Enabled(ctx, r.Level) {
-		if sc := trace.SpanContextFromContext(ctx); sc.IsValid() {
-			r = r.Clone()
-			r.AddAttrs(slog.String("trace_id", sc.TraceID().String()), slog.String("span_id", sc.SpanID().String()))
-		}
-		errs = append(errs, h.out.Handle(ctx, r))
+	if sc := trace.SpanContextFromContext(ctx); sc.IsValid() {
+		r = r.Clone()
+		r.AddAttrs(slog.String("trace_id", sc.TraceID().String()), slog.String("span_id", sc.SpanID().String()))
 	}
+	errs = append(errs, h.out.Handle(ctx, r))
 	return errors.Join(errs...)
 }
 
